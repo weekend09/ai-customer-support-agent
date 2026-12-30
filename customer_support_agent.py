@@ -1,0 +1,141 @@
+"""AI Customer Support Agent with Memory — Streamlit app.
+
+Run with:  streamlit run customer_support_agent.py
+"""
+
+import streamlit as st
+
+from agent import CustomerSupportAIAgent, memory_text, qdrant_target, setting
+
+BUILD = "v1.2 · 30 Dec 2026"
+
+st.set_page_config(page_title="AI Customer Support Agent", page_icon="🛒", layout="wide")
+st.title("AI Customer Support Agent with Memory 🛒")
+st.caption("Chat with a customer support assistant who remembers your past interactions.")
+
+# ---------------------------------------------------------------- sidebar
+
+with st.sidebar:
+    st.header("Setup")
+    openai_api_key = st.text_input(
+        "OpenAI API key",
+        type="password",
+        value=setting("OPENAI_API_KEY"),
+        help="Or set OPENAI_API_KEY in the environment or in the app's Streamlit secrets.",
+    )
+    customer_id = st.text_input("Customer ID", placeholder="e.g. CUST-1001")
+
+    st.divider()
+    generate_clicked = st.button("Generate Synthetic Data", width="stretch")
+    view_profile_clicked = st.button("View Customer Profile", width="stretch")
+    view_memory_clicked = st.button("View Memory Info", width="stretch")
+
+    st.caption(BUILD)
+
+# ---------------------------------------------------------------- session state
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "previous_customer_id" not in st.session_state:
+    st.session_state.previous_customer_id = None
+if "customer_data" not in st.session_state:
+    st.session_state.customer_data = None
+if "agent" not in st.session_state:
+    st.session_state.agent = None
+if "agent_api_key" not in st.session_state:
+    st.session_state.agent_api_key = None
+
+# A new customer gets a fresh chat and profile view.
+if customer_id != st.session_state.previous_customer_id:
+    st.session_state.messages = []
+    st.session_state.previous_customer_id = customer_id
+    st.session_state.customer_data = None
+
+# ---------------------------------------------------------------- agent
+
+if not openai_api_key:
+    st.warning("Please enter your OpenAI API key to use the customer support agent.")
+    st.stop()
+
+if st.session_state.agent is None or st.session_state.agent_api_key != openai_api_key:
+    try:
+        with st.spinner("Connecting to the memory store..."):
+            st.session_state.agent = CustomerSupportAIAgent(api_key=openai_api_key)
+        st.session_state.agent_api_key = openai_api_key
+    except Exception as exc:
+        st.error(
+            f"Could not connect to the memory store (Qdrant at {qdrant_target()}). "
+            "Start Qdrant first — see README.md for the Docker command — or set "
+            f"QDRANT_PATH to use a local folder.\n\nError: {exc}"
+        )
+        st.stop()
+
+agent = st.session_state.agent
+
+# ---------------------------------------------------------------- sidebar actions
+
+if generate_clicked:
+    if customer_id:
+        try:
+            with st.spinner("Generating customer data..."):
+                st.session_state.customer_data = agent.generate_synthetic_data(customer_id)
+            st.sidebar.success("Synthetic data generated successfully!")
+        except Exception as exc:
+            st.sidebar.error(f"Could not generate synthetic data: {exc}")
+    else:
+        st.sidebar.error("Please enter a customer ID first.")
+
+if view_profile_clicked:
+    if st.session_state.customer_data:
+        with st.sidebar:
+            st.write(f"Customer profile for **{customer_id}**:")
+            st.json(st.session_state.customer_data)
+    else:
+        st.sidebar.info(
+            "No customer data generated yet. Click 'Generate Synthetic Data' first."
+        )
+
+if view_memory_clicked:
+    if customer_id:
+        try:
+            memories = agent.get_memories(user_id=customer_id)
+        except Exception as exc:
+            st.sidebar.error(f"Could not read memory: {exc}")
+            memories = []
+        if memories:
+            with st.sidebar:
+                st.write(f"Memory for customer **{customer_id}**:")
+                for mem in memories:
+                    st.write(f"- {memory_text(mem)}")
+        else:
+            st.sidebar.info("No memory found for this customer ID.")
+    else:
+        st.sidebar.error("Please enter a customer ID to view memory info.")
+
+# ---------------------------------------------------------------- chat
+
+for message in st.session_state.messages:
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
+
+query = st.chat_input("How can I assist you today?")
+
+if query:
+    if not customer_id:
+        st.error("Please enter a customer ID to start the chat.")
+    else:
+        st.session_state.messages.append({"role": "user", "content": query})
+        with st.chat_message("user"):
+            st.markdown(query)
+
+        try:
+            with st.spinner("Thinking..."):
+                answer = agent.handle_query(query, user_id=customer_id)
+        except Exception as exc:
+            answer = None
+            st.error(f"The assistant could not answer: {exc}")
+
+        if answer is not None:
+            st.session_state.messages.append({"role": "assistant", "content": answer})
+            with st.chat_message("assistant"):
+                st.markdown(answer)

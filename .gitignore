@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.streamlit/secrets.toml
+qdrant_data/
+qdrant_storage/
+.pytest_cache/
+
+.env
+.streamlit/secrets.toml
+qdrant_data/
+.venv/
+__pycache__/

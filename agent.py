@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -104,6 +105,35 @@ def qdrant_target() -> str:
     return f"{setting('QDRANT_HOST', 'localhost')}:{setting('QDRANT_PORT', '6333')}"
 
 
+_MEMORY_LOCK = threading.Lock()
+_LOCAL_MEMORY_CACHE: dict[str, Memory] = {}
+
+
+def get_memory(config: dict) -> Memory:
+    """Return a Mem0 instance, sharing embedded Qdrant connections per folder.
+
+    Qdrant local storage allows only one client per storage folder; opening a
+    second one raises "Storage folder ... is already accessed by another
+    instance of Qdrant client". Reuse a single instance for the lifetime of the
+    process so Streamlit reruns and multiple browser sessions never open the
+    same folder twice. Server/Cloud Qdrant configs need no caching.
+    """
+    path = config["vector_store"]["config"].get("path")
+    if not path:
+        return Memory.from_config(config)
+    key = os.path.abspath(str(path))
+    with _MEMORY_LOCK:
+        if key not in _LOCAL_MEMORY_CACHE:
+            _LOCAL_MEMORY_CACHE[key] = Memory.from_config(config)
+        return _LOCAL_MEMORY_CACHE[key]
+
+
+def reset_memory_cache() -> None:
+    """Clear cached embedded memory instances (used by tests)."""
+    with _MEMORY_LOCK:
+        _LOCAL_MEMORY_CACHE.clear()
+
+
 def _memory_items(result) -> list:
     """Mem0 v2 returns {"results": [...]}; older versions return a plain list."""
     if isinstance(result, dict):
@@ -126,7 +156,7 @@ class CustomerSupportAIAgent:
             os.environ["OPENAI_API_KEY"] = api_key
         self.app_id = APP_ID
         self.client = OpenAI(api_key=api_key) if api_key else OpenAI()
-        self.memory = Memory.from_config(build_memory_config())
+        self.memory = get_memory(build_memory_config())
 
     # ----- memory -----
 

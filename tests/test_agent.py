@@ -141,6 +141,39 @@ class SettingTests(unittest.TestCase):
         self.assertEqual(target, "https://c.cloud.qdrant.io:6333")
 
 
+class SharedMemoryTests(unittest.TestCase):
+    def setUp(self):
+        agent_module.reset_memory_cache()
+
+    def tearDown(self):
+        agent_module.reset_memory_cache()
+
+    def test_embedded_qdrant_opened_once_per_folder(self):
+        with mock.patch.dict(os.environ, {"QDRANT_PATH": "/tmp/shared-q"}, clear=False):
+            os.environ.pop("QDRANT_URL", None)
+            with mock.patch.object(agent_module, "Memory") as mem_cls, mock.patch.object(
+                agent_module, "OpenAI"
+            ):
+                mem_cls.from_config.side_effect = lambda cfg: FakeMemory(cfg)
+                a1 = CustomerSupportAIAgent(api_key="sk-test")
+                a2 = CustomerSupportAIAgent(api_key="sk-test")
+
+        self.assertEqual(mem_cls.from_config.call_count, 1)
+        self.assertIs(a1.memory, a2.memory)
+
+    def test_remote_qdrant_not_cached(self):
+        with mock.patch.dict(os.environ, {"QDRANT_URL": "https://x.qdrant.io"}, clear=False):
+            os.environ.pop("QDRANT_PATH", None)
+            with mock.patch.object(agent_module, "Memory") as mem_cls, mock.patch.object(
+                agent_module, "OpenAI"
+            ):
+                mem_cls.from_config.side_effect = lambda cfg: FakeMemory(cfg)
+                CustomerSupportAIAgent(api_key="sk-test")
+                CustomerSupportAIAgent(api_key="sk-test")
+
+        self.assertEqual(mem_cls.from_config.call_count, 2)
+
+
 class HandleQueryTests(unittest.TestCase):
     def test_answer_saved_and_memory_used_in_prompt(self):
         agent, client, mem = make_agent(["Your order ships tomorrow."])

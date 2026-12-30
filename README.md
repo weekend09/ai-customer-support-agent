@@ -155,6 +155,10 @@ so no API key or Qdrant server is needed. (`pytest tests -q` works too if you ha
 
 - Qdrant must be reachable before the app starts; if it is not, the app shows an error
   naming the address it tried.
+- Embedded Qdrant (`QDRANT_PATH`) allows only one client per folder. `get_memory()` in
+  `agent.py` shares a single connection across all Streamlit reruns and sessions in the
+  same process, so the folder is never opened twice there. For multiple app processes or
+  deployments, use a Qdrant server / Qdrant Cloud (`QDRANT_URL` + `QDRANT_API_KEY`).
 - Mem0 2.x is expected (`mem0ai>=2.0`); the code also falls back to the older
   `user_id=` search/get_all signature of Mem0 1.x.
 - The `gpt-4o-mini` model name is set once in `agent.py` (`MODEL`).

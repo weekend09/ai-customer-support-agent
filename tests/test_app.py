@@ -60,6 +60,8 @@ class FakeCompletions:
 
 class AppFlowTests(unittest.TestCase):
     def setUp(self):
+        agent_module.reset_memory_cache()
+        self.addCleanup(agent_module.reset_memory_cache)
         completions = FakeCompletions()
         self.fake_openai = SimpleNamespace(
             chat=SimpleNamespace(completions=completions),

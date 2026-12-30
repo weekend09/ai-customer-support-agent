@@ -73,10 +73,21 @@ if st.session_state.agent is None or st.session_state.agent_api_key != openai_ap
             st.session_state.agent = CustomerSupportAIAgent(api_key=openai_api_key)
         st.session_state.agent_api_key = openai_api_key
     except Exception as exc:
+        target = qdrant_target()
+        if setting("QDRANT_PATH") and not setting("QDRANT_URL"):
+            hint = (
+                "The local Qdrant folder is already open in another process or app "
+                "instance. Close the other instance, choose a different QDRANT_PATH, "
+                "or use Qdrant Cloud (QDRANT_URL + QDRANT_API_KEY) for concurrent access."
+            )
+        else:
+            hint = (
+                "Start Qdrant first — see README.md for the Docker command — or set "
+                "QDRANT_PATH to use a local folder."
+            )
         st.error(
-            f"Could not connect to the memory store (Qdrant at {qdrant_target()}). "
-            "Start Qdrant first — see README.md for the Docker command — or set "
-            f"QDRANT_PATH to use a local folder.\n\nError: {exc}"
+            f"Could not connect to the memory store (Qdrant at {target}). "
+            f"{hint}\n\nError: {exc}"
         )
         st.stop()
 

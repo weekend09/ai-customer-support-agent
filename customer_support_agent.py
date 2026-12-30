@@ -5,23 +5,39 @@ Run with:  streamlit run customer_support_agent.py
 
 import streamlit as st
 
-from agent import CustomerSupportAIAgent, memory_text, qdrant_target, setting
+from agent import (
+    RATE_LIMIT_MESSAGE,
+    CustomerSupportAIAgent,
+    is_rate_limit_error,
+    memory_text,
+    qdrant_target,
+    setting,
+)
 
-BUILD = "v1.3 · 30 Dec 2026"
+BUILD = "v2.0 · 30 Dec 2026"
 
 st.set_page_config(page_title="AI Customer Support Agent", page_icon="🛒", layout="wide")
 st.title("AI Customer Support Agent with Memory 🛒")
 st.caption("Chat with a customer support assistant who remembers your past interactions.")
 
+
+def report_error(exc: Exception, container=st, prefix: str = "Request failed") -> None:
+    """Show a clear rate-limit message or the regular error text."""
+    if is_rate_limit_error(exc):
+        container.error(RATE_LIMIT_MESSAGE, title="Gemini rate limit reached")
+    else:
+        container.error(f"{prefix}: {exc}")
+
+
 # ---------------------------------------------------------------- sidebar
 
 with st.sidebar:
     st.header("Setup")
-    openai_api_key = st.text_input(
-        "OpenAI API key",
+    gemini_api_key = st.text_input(
+        "Gemini API key",
         type="password",
-        value=setting("OPENAI_API_KEY"),
-        help="Or set OPENAI_API_KEY in the environment or in the app's Streamlit secrets.",
+        value=setting("GEMINI_API_KEY"),
+        help="Or set GEMINI_API_KEY in the environment or in the app's Streamlit secrets.",
     )
     customer_id = st.text_input("Customer ID", placeholder="e.g. CUST-1001")
 
@@ -36,7 +52,7 @@ with st.sidebar:
         "Record a voice message",
         key="voice_audio",
         sample_rate=16000,
-        disabled=not openai_api_key,
+        disabled=not gemini_api_key,
         help="Recorded audio is transcribed and placed in the chat box for review.",
     )
 
@@ -63,32 +79,35 @@ if customer_id != st.session_state.previous_customer_id:
 
 # ---------------------------------------------------------------- agent
 
-if not openai_api_key:
-    st.warning("Please enter your OpenAI API key to use the customer support agent.")
+if not gemini_api_key:
+    st.warning("Please enter your Gemini API key to use the customer support agent.")
     st.stop()
 
-if st.session_state.agent is None or st.session_state.agent_api_key != openai_api_key:
+if st.session_state.agent is None or st.session_state.agent_api_key != gemini_api_key:
     try:
         with st.spinner("Connecting to the memory store..."):
-            st.session_state.agent = CustomerSupportAIAgent(api_key=openai_api_key)
-        st.session_state.agent_api_key = openai_api_key
+            st.session_state.agent = CustomerSupportAIAgent(api_key=gemini_api_key)
+        st.session_state.agent_api_key = gemini_api_key
     except Exception as exc:
-        target = qdrant_target()
-        if setting("QDRANT_PATH") and not setting("QDRANT_URL"):
-            hint = (
-                "The local Qdrant folder is already open in another process or app "
-                "instance. Close the other instance, choose a different QDRANT_PATH, "
-                "or use Qdrant Cloud (QDRANT_URL + QDRANT_API_KEY) for concurrent access."
-            )
+        if is_rate_limit_error(exc):
+            report_error(exc)
         else:
-            hint = (
-                "Start Qdrant first — see README.md for the Docker command — or set "
-                "QDRANT_PATH to use a local folder."
+            target = qdrant_target()
+            if setting("QDRANT_PATH") and not setting("QDRANT_URL"):
+                hint = (
+                    "The local Qdrant folder is already open in another process or app "
+                    "instance. Close the other instance, choose a different QDRANT_PATH, "
+                    "or use Qdrant Cloud (QDRANT_URL + QDRANT_API_KEY) for concurrent access."
+                )
+            else:
+                hint = (
+                    "Start Qdrant first — see README.md for the Docker command — or set "
+                    "QDRANT_PATH to use a local folder."
+                )
+            st.error(
+                f"Could not connect to the memory store (Qdrant at {target}). "
+                f"{hint}\n\nError: {exc}"
             )
-        st.error(
-            f"Could not connect to the memory store (Qdrant at {target}). "
-            f"{hint}\n\nError: {exc}"
-        )
         st.stop()
 
 agent = st.session_state.agent
@@ -102,7 +121,7 @@ if generate_clicked:
                 st.session_state.customer_data = agent.generate_synthetic_data(customer_id)
             st.sidebar.success("Synthetic data generated successfully!")
         except Exception as exc:
-            st.sidebar.error(f"Could not generate synthetic data: {exc}")
+            report_error(exc, container=st.sidebar, prefix="Could not generate synthetic data")
     else:
         st.sidebar.error("Please enter a customer ID first.")
 
@@ -121,7 +140,7 @@ if view_memory_clicked:
         try:
             memories = agent.get_memories(user_id=customer_id)
         except Exception as exc:
-            st.sidebar.error(f"Could not read memory: {exc}")
+            report_error(exc, container=st.sidebar, prefix="Could not read memory")
             memories = []
         if memories:
             with st.sidebar:
@@ -142,7 +161,7 @@ if audio and audio_id != st.session_state.get("last_transcribed_audio_id"):
         with st.spinner("Transcribing audio..."):
             transcript = agent.transcribe_audio(audio)
     except Exception as exc:
-        st.error(f"Could not transcribe the voice message: {exc}")
+        report_error(exc, prefix="Could not transcribe the voice message")
     else:
         if transcript:
             st.session_state["chat"] = transcript
@@ -179,7 +198,7 @@ if query:
                 answer = agent.handle_query(query, user_id=customer_id)
         except Exception as exc:
             answer = None
-            st.error(f"The assistant could not answer: {exc}")
+            report_error(exc, prefix="The assistant could not answer")
 
         if answer is not None:
             st.session_state.messages.append({"role": "assistant", "content": answer})

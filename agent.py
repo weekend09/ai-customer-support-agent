@@ -1,7 +1,8 @@
 """Core of the AI customer support agent.
 
-OpenAI (gpt-4o-mini) writes the replies; Mem0 keeps a per-customer memory of
-past interactions and customer profiles, stored in Qdrant.
+Google Gemini (gemini-3.5-flash-lite) writes the replies and transcriptions;
+Mem0 keeps a per-customer memory of past interactions and customer profiles,
+stored in Qdrant with Gemini embeddings (768 dimensions).
 """
 
 from __future__ import annotations
@@ -21,13 +22,15 @@ except ImportError:  # optional at runtime; env vars and st.secrets still work
 else:
     load_dotenv(Path(__file__).with_name(".env"))
 
+from google import genai
+from google.genai import types
 from mem0 import Memory
-from openai import OpenAI
 
-MODEL = "gpt-4o-mini"
-TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe"
+MODEL = "gemini-3.5-flash-lite"
+EMBED_MODEL = "models/gemini-embedding-001"
+EMBEDDING_DIMS = 768
+COLLECTION_NAME = "customer_support_gemini"
 APP_ID = "customer-support"
-COLLECTION_NAME = "customer_support"
 
 SYSTEM_PROMPT = (
     "You are a customer support AI agent for TechGadgets.com, an online electronics store. "
@@ -35,6 +38,23 @@ SYSTEM_PROMPT = (
     "conversations) when it is provided. If something you need is not in that information, "
     "ask the customer for it instead of guessing."
 )
+
+RATE_LIMIT_MESSAGE = (
+    "Rate limit reached (HTTP 429) from Google Gemini. Please wait a minute and try "
+    "again, or check your API quota and billing in Google AI Studio "
+    "(https://aistudio.google.com/apikey)."
+)
+
+
+def is_rate_limit_error(exc: BaseException) -> bool:
+    """Detect Google Gemini 429 / quota errors across SDK error shapes."""
+    if getattr(exc, "code", None) == 429:
+        return True
+    response = getattr(exc, "response", None)
+    if getattr(response, "status_code", None) == 429:
+        return True
+    text = str(exc).lower()
+    return "429" in text or "resource_exhausted" in text or "quota" in text
 
 
 def _streamlit_secret(name: str) -> str:
@@ -55,7 +75,7 @@ def setting(name: str, default: str = "") -> str:
     """A configuration value: environment variable first, then Streamlit secrets.
 
     On Streamlit Community Cloud there are no environment variables, so the app's
-    secrets (OPENAI_API_KEY, QDRANT_URL, QDRANT_API_KEY, ...) come from st.secrets.
+    secrets (GEMINI_API_KEY, QDRANT_URL, QDRANT_API_KEY, ...) come from st.secrets.
     """
     value = os.getenv(name)
     if value and value.strip():
@@ -64,33 +84,49 @@ def setting(name: str, default: str = "") -> str:
     return secret if secret else default
 
 
-def build_memory_config() -> dict:
-    """Mem0 configuration. Where Qdrant lives comes from settings (env or st.secrets):
+def build_memory_config(api_key: str | None = None) -> dict:
+    """Mem0 configuration: Qdrant vector store + Gemini LLM and Gemini embedder.
 
-    - QDRANT_URL (+ optional QDRANT_API_KEY): a Qdrant server / Qdrant Cloud
-    - QDRANT_PATH: embedded local Qdrant at that folder (no Docker needed)
-    - otherwise QDRANT_HOST:QDRANT_PORT, default localhost:6333 (the Docker command in README)
+    The caller's Gemini API key is passed in the provider configs, never stored in
+    os.environ, so each visitor's key stays scoped to their own request.
     """
     url = setting("QDRANT_URL")
     path = setting("QDRANT_PATH")
 
     if url:
-        qdrant = {"url": url, "collection_name": COLLECTION_NAME}
-        api_key = setting("QDRANT_API_KEY")
-        if api_key:
-            qdrant["api_key"] = api_key
+        qdrant = {
+            "url": url,
+            "collection_name": COLLECTION_NAME,
+            "embedding_model_dims": EMBEDDING_DIMS,
+        }
+        api_key_qdrant = setting("QDRANT_API_KEY")
+        if api_key_qdrant:
+            qdrant["api_key"] = api_key_qdrant
     elif path:
-        qdrant = {"path": path, "collection_name": COLLECTION_NAME}
+        qdrant = {
+            "path": path,
+            "collection_name": COLLECTION_NAME,
+            "embedding_model_dims": EMBEDDING_DIMS,
+        }
     else:
         qdrant = {
             "host": setting("QDRANT_HOST", "localhost") or "localhost",
             "port": int(setting("QDRANT_PORT", "6333")),
             "collection_name": COLLECTION_NAME,
+            "embedding_model_dims": EMBEDDING_DIMS,
         }
+
+    key = api_key or setting("GEMINI_API_KEY")
+    embedder_config = {"model": EMBED_MODEL, "embedding_dims": EMBEDDING_DIMS}
+    llm_config = {"model": MODEL}
+    if key:
+        embedder_config["api_key"] = key
+        llm_config["api_key"] = key
 
     return {
         "vector_store": {"provider": "qdrant", "config": qdrant},
-        "llm": {"provider": "openai", "config": {"model": MODEL}},
+        "embedder": {"provider": "gemini", "config": embedder_config},
+        "llm": {"provider": "gemini", "config": llm_config},
     }
 
 
@@ -152,11 +188,10 @@ def memory_text(item) -> str:
 
 class CustomerSupportAIAgent:
     def __init__(self, api_key: str | None = None):
-        if api_key:
-            os.environ["OPENAI_API_KEY"] = api_key
+        self.api_key = api_key or setting("GEMINI_API_KEY") or None
         self.app_id = APP_ID
-        self.client = OpenAI(api_key=api_key) if api_key else OpenAI()
-        self.memory = get_memory(build_memory_config())
+        self.client = genai.Client(api_key=self.api_key) if self.api_key else genai.Client()
+        self.memory = get_memory(build_memory_config(self.api_key))
 
     # ----- memory -----
 
@@ -186,14 +221,12 @@ class CustomerSupportAIAgent:
 
         full_prompt = f"{context}\nCustomer: {query}\nSupport Agent:"
 
-        response = self.client.chat.completions.create(
+        response = self.client.models.generate_content(
             model=MODEL,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": full_prompt},
-            ],
+            contents=full_prompt,
+            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT),
         )
-        answer = response.choices[0].message.content
+        answer = response.text.strip()
 
         self.memory.add(
             query, user_id=user_id, metadata={"app_id": self.app_id, "role": "user"}
@@ -206,12 +239,19 @@ class CustomerSupportAIAgent:
     # ----- voice transcription -----
 
     def transcribe_audio(self, audio) -> str:
-        """Transcribe a recorded WAV (UploadedFile or file-like) to text."""
-        transcript = self.client.audio.transcriptions.create(
-            model=TRANSCRIBE_MODEL,
-            file=audio,
+        """Transcribe a recorded WAV (UploadedFile or file-like) with Gemini."""
+        data = audio.getvalue() if hasattr(audio, "getvalue") else audio.read()
+        if hasattr(audio, "seek"):
+            audio.seek(0)
+        audio_part = types.Part.from_bytes(data=data, mime_type="audio/wav")
+        response = self.client.models.generate_content(
+            model=MODEL,
+            contents=[
+                "Transcribe this audio recording verbatim. Return only the spoken text.",
+                audio_part,
+            ],
         )
-        return transcript.text.strip()
+        return response.text.strip()
 
     # ----- demo data -----
 
@@ -231,18 +271,18 @@ class CustomerSupportAIAgent:
 
 Format the output as a JSON object."""
 
-        response = self.client.chat.completions.create(
+        response = self.client.models.generate_content(
             model=MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You are a data generation AI that creates realistic customer profiles and order histories. Always respond with valid JSON.",
-                },
-                {"role": "user", "content": prompt},
-            ],
-            response_format={"type": "json_object"},
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=(
+                    "You are a data generation AI that creates realistic customer "
+                    "profiles and order histories. Always respond with valid JSON."
+                ),
+                response_mime_type="application/json",
+            ),
         )
-        customer_data = json.loads(response.choices[0].message.content)
+        customer_data = json.loads(response.text)
 
         for key, value in customer_data.items():
             if isinstance(value, list):

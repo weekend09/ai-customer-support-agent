@@ -92,7 +92,7 @@ Open http://localhost:8501, then:
 
 `streamlit_app.py` is the default entry point Streamlit Cloud looks for.
 
-1. Push this folder to a GitHub repository.
+1. Push this folder to a GitHub repository (e.g. `weekend09/ai-customer-support-agent`).
 2. In Qdrant Cloud (https://cloud.qdrant.io), create a free cluster and copy its endpoint
    URL and API key.
 3. Go to https://share.streamlit.io → **Create app → Deploy a public app from GitHub**,

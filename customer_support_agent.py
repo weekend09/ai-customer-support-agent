@@ -7,7 +7,7 @@ import streamlit as st
 
 from agent import CustomerSupportAIAgent, memory_text, qdrant_target, setting
 
-BUILD = "v1.2 · 30 Dec 2026"
+BUILD = "v1.3 · 30 Dec 2026"
 
 st.set_page_config(page_title="AI Customer Support Agent", page_icon="🛒", layout="wide")
 st.title("AI Customer Support Agent with Memory 🛒")
@@ -29,6 +29,16 @@ with st.sidebar:
     generate_clicked = st.button("Generate Synthetic Data", width="stretch")
     view_profile_clicked = st.button("View Customer Profile", width="stretch")
     view_memory_clicked = st.button("View Memory Info", width="stretch")
+
+    st.divider()
+    st.subheader("Voice message")
+    audio = st.audio_input(
+        "Record a voice message",
+        key="voice_audio",
+        sample_rate=16000,
+        disabled=not openai_api_key,
+        help="Recorded audio is transcribed and placed in the chat box for review.",
+    )
 
     st.caption(BUILD)
 
@@ -112,13 +122,38 @@ if view_memory_clicked:
     else:
         st.sidebar.error("Please enter a customer ID to view memory info.")
 
+# ---------------------------------------------------------------- voice transcription
+
+audio_id = getattr(audio, "file_id", None) or (id(audio) if audio else None)
+if audio and audio_id != st.session_state.get("last_transcribed_audio_id"):
+    st.session_state["last_transcribed_audio_id"] = audio_id
+    try:
+        with st.spinner("Transcribing audio..."):
+            transcript = agent.transcribe_audio(audio)
+    except Exception as exc:
+        st.error(f"Could not transcribe the voice message: {exc}")
+    else:
+        if transcript:
+            st.session_state["chat"] = transcript
+            st.session_state["voice_notice"] = (
+                "Voice message transcribed — review the text below and press send."
+            )
+        else:
+            st.session_state["voice_notice"] = (
+                "No speech was detected in the recording. Please try again."
+            )
+        st.rerun()
+
 # ---------------------------------------------------------------- chat
+
+if "voice_notice" in st.session_state:
+    st.caption(st.session_state.pop("voice_notice"))
 
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
 
-query = st.chat_input("How can I assist you today?")
+query = st.chat_input("How can I assist you today?", key="chat")
 
 if query:
     if not customer_id:

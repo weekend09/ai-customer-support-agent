@@ -51,14 +51,27 @@ class FakeCompletions:
         )
 
 
+class FakeTranscriptions:
+    def __init__(self, transcripts):
+        self.transcripts = list(transcripts)
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        text = self.transcripts.pop(0) if self.transcripts else "Transcribed text"
+        return SimpleNamespace(text=text)
+
+
 class FakeOpenAI:
-    def __init__(self, replies=None):
+    def __init__(self, replies=None, transcripts=None):
         self.completions = FakeCompletions(replies or [])
+        self.transcriptions = FakeTranscriptions(transcripts or [])
         self.chat = SimpleNamespace(completions=self.completions)
+        self.audio = SimpleNamespace(transcriptions=self.transcriptions)
 
 
-def make_agent(replies=None):
-    fake_client = FakeOpenAI(replies)
+def make_agent(replies=None, transcripts=None):
+    fake_client = FakeOpenAI(replies, transcripts)
     with mock.patch.object(agent_module, "Memory") as mem_cls, mock.patch.object(
         agent_module, "OpenAI", return_value=fake_client
     ):
@@ -190,6 +203,19 @@ class HandleQueryTests(unittest.TestCase):
         self.assertIn("old style memory", client.completions.calls[0]["messages"][1]["content"])
         self.assertEqual(len(agent.memory.added), 2)
         self.assertEqual([m["text"] for m in agent.get_memories("CUST-9")], ["old style memory"])
+
+
+class TranscriptionTests(unittest.TestCase):
+    def test_transcribe_audio_uses_transcription_model(self):
+        agent, client, _ = make_agent(transcripts=["  Where is my order?  "])
+        audio_file = SimpleNamespace(name="voice.wav")
+
+        text = agent.transcribe_audio(audio_file)
+
+        self.assertEqual(text, "Where is my order?")
+        call = client.audio.transcriptions.calls[0]
+        self.assertEqual(call["model"], "gpt-4o-mini-transcribe")
+        self.assertIs(call["file"], audio_file)
 
 
 class SyntheticDataTests(unittest.TestCase):

@@ -11,6 +11,8 @@ each customer's past interactions and profile in Mem0, stored in Qdrant.
   and the most relevant memories are added to the prompt
 - Synthetic customer profiles and order histories generated with GPT-4o-mini, for testing
   and demos
+- Voice transcription: record a message in the sidebar, transcribe it with
+  `gpt-4o-mini-transcribe`, review/edit it in the chat box, then send
 - Sidebar to pick a customer, generate demo data, view the profile and view stored memory
 
 ## Files
@@ -85,6 +87,8 @@ Open http://localhost:8501, then:
 3. Click **Generate Synthetic Data** to create a profile and order history for that
    customer, then **View Customer Profile** or **View Memory Info** to inspect it.
 4. Ask a question in the chat box, e.g. "Where is my order?" or "What did I buy last time?"
+   — or record a **Voice message** in the sidebar; its transcription is placed in the chat
+   box so you can review or edit it before sending.
 
 ## Deploy
 
@@ -141,6 +145,9 @@ so no API key or Qdrant server is needed. (`pytest tests -q` works too if you ha
 - `generate_synthetic_data` asks `gpt-4o-mini` for a JSON customer profile with a recent
   high-end order, earlier orders, support interactions and shopping preferences, then
   stores each part in Mem0 for that customer.
+- `transcribe_audio` sends a recorded WAV to `gpt-4o-mini-transcribe`; the transcript is
+  pre-filled into the chat input for review before sending (each recording is transcribed
+  once, tracked by its uploaded file ID).
 - Memory is scoped by `user_id` (the customer ID), so different customer IDs never see
   each other's history.
 

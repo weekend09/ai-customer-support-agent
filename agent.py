@@ -24,6 +24,7 @@ from mem0 import Memory
 from openai import OpenAI
 
 MODEL = "gpt-4o-mini"
+TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe"
 APP_ID = "customer-support"
 COLLECTION_NAME = "customer_support"
 
@@ -171,6 +172,16 @@ class CustomerSupportAIAgent:
             answer, user_id=user_id, metadata={"app_id": self.app_id, "role": "assistant"}
         )
         return answer
+
+    # ----- voice transcription -----
+
+    def transcribe_audio(self, audio) -> str:
+        """Transcribe a recorded WAV (UploadedFile or file-like) to text."""
+        transcript = self.client.audio.transcriptions.create(
+            model=TRANSCRIBE_MODEL,
+            file=audio,
+        )
+        return transcript.text.strip()
 
     # ----- demo data -----
 

@@ -47,6 +47,8 @@ class FakeMemory:
 
 class FakeCompletions:
     def create(self, **kwargs):
+        if "file" in kwargs:  # audio.transcriptions.create
+            return SimpleNamespace(text="Where is my order?")
         if kwargs.get("response_format"):
             content = json.dumps(PROFILE)
         else:
@@ -58,8 +60,10 @@ class FakeCompletions:
 
 class AppFlowTests(unittest.TestCase):
     def setUp(self):
+        completions = FakeCompletions()
         self.fake_openai = SimpleNamespace(
-            chat=SimpleNamespace(completions=FakeCompletions())
+            chat=SimpleNamespace(completions=completions),
+            audio=SimpleNamespace(transcriptions=completions),
         )
         # The app fills the key field from OPENAI_API_KEY; the agent sets that
         # variable, so restore the environment after each test.
@@ -97,6 +101,28 @@ class AppFlowTests(unittest.TestCase):
 
         at.chat_input[0].set_value("Where is my order?").run()
         self.assertEqual(list(at.error), [])
+        self.assertEqual(
+            [m.markdown[0].value for m in at.chat_message],
+            ["Where is my order?", "Your Pro Laptop arrives in 2 days."],
+        )
+
+    def test_voice_message_transcribed_into_chat_input(self):
+        at = self.at
+        at.run()
+        at.sidebar.text_input[0].set_value("sk-test").run()
+        at.sidebar.text_input[1].set_value("CUST-1001").run()
+
+        at.sidebar.audio_input[0].upload("voice.wav", b"RIFFfake-wav").run()
+
+        self.assertIsNotNone(at.session_state.get("last_transcribed_audio_id"))
+        self.assertEqual(at.chat_input[0].value, "Where is my order?")
+        self.assertTrue(
+            any("Voice message transcribed" in c.value for c in at.caption)
+        )
+        self.assertEqual(list(at.error), [])
+        self.assertEqual(list(at.exception), [])
+
+        at.chat_input[0].set_value("Where is my order?").run()
         self.assertEqual(
             [m.markdown[0].value for m in at.chat_message],
             ["Where is my order?", "Your Pro Laptop arrives in 2 days."],

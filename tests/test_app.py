@@ -126,6 +126,8 @@ class AppFlowTests(unittest.TestCase):
 
         self.assertTrue(any("Review your enquiry" in h.value for h in at.subheader))
         self.assertTrue(any("Asha Rao" in m.value for m in at.markdown))
+        self.assertEqual(len(at.link_button), 1)
+        self.assertTrue(at.link_button[0].url.startswith("mailto:info@viableindia.com"))
         self.assertEqual(list(at.error), [])
 
     def test_switching_visitor_clears_chat(self):

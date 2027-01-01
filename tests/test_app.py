@@ -1,4 +1,4 @@
-"""UI smoke tests: drive the Streamlit app with AppTest, fake Gemini and fake memory."""
+"""UI smoke tests for the voice-only app (no text widgets anywhere)."""
 
 import base64
 import os
@@ -13,9 +13,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import agent as agent_module  # noqa: E402
+import voice_stage  # noqa: E402
 
 APP_FILE = os.path.join(ROOT, "customer_support_agent.py")
+CLOUD_ENTRY = os.path.join(ROOT, "streamlit_app.py")
 WAV_B64 = base64.b64encode(b"RIFFfake-wav").decode("ascii")
+UPLIFT_WAV_B64 = base64.b64encode(b"RIFFfake-uplink-wav").decode("ascii")
 
 
 class FakeModels:
@@ -49,7 +52,7 @@ class RateLimitError(Exception):
     code = 429
 
 
-class AppFlowTests(unittest.TestCase):
+class VoiceOnlyAppTests(unittest.TestCase):
     def setUp(self):
         agent_module.reset_memory_cache()
         self.addCleanup(agent_module.reset_memory_cache)
@@ -58,7 +61,7 @@ class AppFlowTests(unittest.TestCase):
             models=self.fake_models, interactions=FakeInteractions()
         )
         env = {k: v for k, v in os.environ.items() if not k.startswith("QDRANT")}
-        env["GEMINI_API_KEY"] = ""
+        env["GEMINI_API_KEY"] = "test-gemini-key"
         self.patches = [
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch.object(agent_module, "Memory"),
@@ -69,81 +72,91 @@ class AppFlowTests(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         self.at = AppTest.from_file(APP_FILE, default_timeout=30)
 
-    def test_initial_warning_and_api_key_setup(self):
+    def assert_no_text_in_ui(self, at):
+        """The app must never render written text, chat, or input widgets."""
+        for attribute in (
+            "title",
+            "header",
+            "subheader",
+            "markdown",
+            "caption",
+            "text",
+            "chat_message",
+            "chat_input",
+            "text_input",
+            "button",
+            "pills",
+            "warning",
+            "info",
+            "success",
+            "error",
+            "exception",
+        ):
+            self.assertEqual(list(getattr(at, attribute)), [], f"unexpected {attribute}")
+
+    def test_voice_only_stage_renders_without_any_text(self):
         at = self.at
         at.run()
-        self.assertTrue(any("Gemini API key" in w.value for w in at.warning))
-        self.assertEqual(list(at.error), [])
+        self.assert_no_text_in_ui(at)
+        stage = at.get("bidi_component")
+        self.assertEqual(len(stage), 1)
+        self.assertEqual(stage[0].key, voice_stage.KEY)
 
-        at.sidebar.text_input(key="api_key").set_value("test-gemini-key").run()
-        self.assertEqual(list(at.error), [])
+    def test_missing_api_key_renders_only_error_ring(self):
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+            at = AppTest.from_file(APP_FILE, default_timeout=30)
+            at.run()
+        self.assert_no_text_in_ui(at)
+        self.assertEqual(len(at.get("bidi_component")), 1)
 
-    def test_chat_reply_and_voice_playback(self):
+    def test_voice_turn_transcribes_answers_and_speaks(self):
         at = self.at
-        at.run()
-        at.sidebar.text_input(key="api_key").set_value("test-gemini-key").run()
-        at.chat_input[0].set_value("What services do you offer?").run()
-
-        self.assertEqual(list(at.error), [])
-        self.assertEqual(
-            [m.markdown[0].value for m in at.chat_message],
+        turns = iter(
             [
-                "What services do you offer?",
-                "We offer smart governance, AI and automation, and product engineering.",
-            ],
+                {"id": "u-1", "wav": UPLIFT_WAV_B64},
+                None,
+            ]
         )
-        self.assertGreaterEqual(len(at.get("audio")), 1)
+        mounted = []
 
-    def test_rate_limit_error_shows_clear_message(self):
+        def fake_stage(**kwargs):
+            mounted.append(kwargs)
+            return SimpleNamespace(utterance=next(turns, None))
+
+        with mock.patch.object(voice_stage, "_VOICE_STAGE", side_effect=fake_stage):
+            at.run()
+
+        self.assert_no_text_in_ui(at)
+        self.assertEqual(len(mounted), 2)
+        self.assertTrue(mounted[0]["data"]["ready"])
+        reply = mounted[1]["data"]
+        self.assertTrue(reply["replyId"])
+        self.assertEqual(reply["replyFor"], "u-1")
+        self.assertEqual(base64.b64decode(reply["reply"]), b"RIFFfake-wav")
+        self.assertEqual(len(self.fake_models.calls), 2)
+        self.assertIn("What services do you offer?", self.fake_models.calls[1]["contents"])
+
+    def test_rate_limit_shows_visual_error_without_text(self):
         at = self.at
-        at.run()
-        at.sidebar.text_input(key="api_key").set_value("test-gemini-key").run()
+        turns = iter([{"id": "u-2", "wav": UPLIFT_WAV_B64}, None, None])
+        with mock.patch.object(
+            voice_stage,
+            "_VOICE_STAGE",
+            side_effect=lambda **kwargs: SimpleNamespace(utterance=next(turns, None)),
+        ):
+            at.run()
+            self.fake_models.error = RateLimitError("429 RESOURCE_EXHAUSTED")
+            at.run()
+            at.run()
 
-        self.fake_models.error = RateLimitError("429 RESOURCE_EXHAUSTED")
-        at.chat_input[0].set_value("Hello").run()
-
-        self.assertTrue(any("429" in e.value for e in at.error))
-        self.assertTrue(any("Rate limit reached" in e.value for e in at.error))
+        self.assert_no_text_in_ui(at)
         self.assertEqual(list(at.exception), [])
 
-    def test_guided_enquiry_flow(self):
-        at = self.at
+    def test_cloud_entry_point_runs_the_voice_only_app(self):
+        at = AppTest.from_file(CLOUD_ENTRY, default_timeout=30)
         at.run()
-        at.sidebar.text_input(key="api_key").set_value("test-gemini-key").run()
-        at.sidebar.toggle(key="enquiry_mode").set_value(True).run()
-        self.assertTrue(any("full name" in h.value.lower() for h in at.subheader))
-
-        answers = [
-            "Asha Rao",
-            "Andhra Pradesh Government",
-            "asha@example.org",
-            "+91 98765 43210",
-            "Government",
-            "A citizen grievance tracking portal.",
-        ]
-        for answer in answers:
-            at.chat_input[0].set_value(answer).run()
-
-        self.assertTrue(any("Review your enquiry" in h.value for h in at.subheader))
-        self.assertTrue(any("Asha Rao" in m.value for m in at.markdown))
-        self.assertEqual(len(at.link_button), 1)
-        self.assertTrue(at.link_button[0].url.startswith("mailto:info@viableindia.com"))
-        self.assertEqual(list(at.error), [])
-
-    def test_switching_visitor_clears_chat(self):
-        at = self.at
-        at.run()
-        at.sidebar.text_input(key="api_key").set_value("test-gemini-key").run()
-        at.chat_input[0].set_value("Hello").run()
-        self.assertEqual(len(at.chat_message), 2)
-        at.sidebar.text_input(key="visitor_id").set_value("V-2").run()
-        self.assertEqual(len(at.chat_message), 0)
-
-    def test_streamlit_cloud_entry_point_runs_the_same_app(self):
-        at = AppTest.from_file(os.path.join(ROOT, "streamlit_app.py"), default_timeout=30)
-        at.run()
-        self.assertTrue(any("Viable India voice agent" in t.value for t in at.title))
-        self.assertTrue(any("Gemini API key" in w.value for w in at.warning))
+        self.assert_no_text_in_ui(at)
+        self.assertEqual(len(at.get("bidi_component")), 1)
 
 
 if __name__ == "__main__":

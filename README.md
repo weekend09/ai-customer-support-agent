@@ -3,14 +3,15 @@
 A hands-free voice agent for **Viable India (OPC) Private Limited — India's AI Driven Think-Tank**,
 grounded strictly in the content of [viableindia.com](https://viableindia.com).
 
-**No text is displayed anywhere in the app** — no title, no chat transcript, no
-transcripts of your speech, no written replies, and no text input. You tap one
-microphone button once, then just talk. The microphone stays on, detects when you
-pause, and speaks the reply aloud.
+**No button and no text are displayed anywhere in the app** — no title, no chat
+transcript, no transcripts of your speech, no written replies, and no text input.
+The microphone turns on automatically when the page loads: allow microphone
+access, then just talk.
 
 ## How it works
 
-1. Tap the single microphone button to start a voice session (tap again to stop).
+1. On page load the app asks for microphone permission and starts listening
+   automatically (no button to press).
 2. Browser-side voice activity detection records each utterance as 16 kHz mono WAV.
 3. Gemini transcribes the speech, answers from the verified website knowledge base,
    and Gemini TTS speaks the answer back automatically.
@@ -30,7 +31,7 @@ brief red ring — never as text. Screen readers get spoken `aria-label` /
 | --- | --- |
 | `streamlit_app.py` | Streamlit Community Cloud entry point; runs `customer_support_agent.py` |
 | `customer_support_agent.py` | Voice-only app: Gemini STT → grounded reply → Gemini TTS |
-| `voice_stage.py` | CCv2 single-button stage: continuous mic, VAD, WAV encoding, autoplay, barge-in |
+| `voice_stage.py` | CCv2 button-free stage: auto-start mic, VAD, WAV encoding, autoplay, barge-in |
 | `agent.py` | `VoiceAgent`: Gemini STT, grounded chat, Gemini TTS, memory |
 | `viable_india_knowledge.py` | Verified website facts used in the system prompt |
 | `assets/viable-india-logo.png` | Viable India logo asset |
@@ -56,7 +57,7 @@ streamlit run streamlit_app.py
 
 On Windows you can also run `powershell -ExecutionPolicy Bypass -File run_local.ps1`.
 
-Open http://localhost:8501, allow microphone access, tap the button once, and speak.
+Open http://localhost:8501, allow microphone access, and start speaking.
 Microphone access requires `localhost` or HTTPS.
 
 ## Configuration

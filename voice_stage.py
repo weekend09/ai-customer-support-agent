@@ -1,14 +1,12 @@
 """Hands-free, voice-only stage for the Viable India agent.
 
-A single microphone button is the whole interface: no text, no chat transcript,
-no typed input. Browser-side voice activity detection records each utterance as
-16 kHz PCM WAV and sends it to Python; spoken replies come back as WAV and play
-automatically. Speaking while the agent replies interrupts (barge-in).
+No button, no text: the microphone starts listening as soon as the page loads.
+Browser-side voice activity detection records each utterance as 16 kHz PCM WAV
+and sends it to Python; spoken replies come back as WAV and play automatically.
+Speaking while the agent replies interrupts (barge-in).
 """
 
 from __future__ import annotations
-
-from collections.abc import Callable
 
 import streamlit as st
 
@@ -22,11 +20,6 @@ HTML = """
     <div class="bars" id="bars" aria-hidden="true">
       <span></span><span></span><span></span><span></span><span></span>
     </div>
-    <button id="mic" type="button" aria-label="Start talking">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-      </svg>
-    </button>
   </div>
   <span id="sr-status" class="sr-only" role="status" aria-live="polite"></span>
   <audio id="player" hidden></audio>
@@ -47,39 +40,10 @@ CSS = """
 }
 .orb {
   position: relative;
-  width: 200px;
-  height: 200px;
+  width: 180px;
+  height: 180px;
   display: grid;
   place-items: center;
-}
-#mic {
-  width: 116px;
-  height: 116px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.28);
-  background: var(--st-primary-color, #16531d);
-  color: #ffffff;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 12px 32px rgba(22, 83, 29, 0.25);
-  transition: transform 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
-}
-#mic:hover:not(:disabled) {
-  transform: scale(1.05);
-}
-#mic:focus-visible {
-  outline: 3px solid var(--st-primary-color, #16531d);
-  outline-offset: 5px;
-}
-#mic:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-#mic svg {
-  width: 46px;
-  height: 46px;
-  fill: currentColor;
 }
 .ring {
   position: absolute;
@@ -91,7 +55,7 @@ CSS = """
 }
 .bars {
   position: absolute;
-  bottom: -38px;
+  bottom: 8px;
   height: 24px;
   display: flex;
   align-items: flex-end;
@@ -128,14 +92,13 @@ CSS = """
 .phase-speaking .ring-1 {
   animation: pulse 1.1s ease-out infinite;
 }
-.phase-error #mic {
-  background: #b3261e;
-  box-shadow: 0 12px 32px rgba(179, 38, 30, 0.28);
-}
 .phase-error .ring-1 {
   border-color: #b3261e;
   opacity: 0.8;
   animation: pulse 1s ease-out infinite;
+}
+.phase-error .bars span {
+  background: #b3261e;
 }
 .sr-only {
   position: absolute;
@@ -174,23 +137,17 @@ const MAX_UTTERANCE_MS = 12000;
 
 function phaseLabel(phase, ready) {
   if (!ready) return "Voice agent unavailable: Gemini API key is not configured";
-  if (phase === "listening") return "Listening to you. Activate to stop.";
+  if (phase === "listening") return "Listening to you";
   if (phase === "thinking") return "Thinking of a spoken reply";
   if (phase === "speaking") return "Speaking. Start talking to interrupt.";
   if (phase === "error") return "Voice agent had a problem. Please try again.";
-  return "Activate to start talking";
+  return "Starting voice session";
 }
 
 function setPhase(session, phase) {
   session.phase = phase;
-  if (!session.orb) return;
-  session.orb.className = "orb phase-" + phase;
-  if (session.mic) {
-    session.mic.setAttribute("aria-label", phaseLabel(phase, session.ready));
-  }
-  if (session.status) {
-    session.status.textContent = phaseLabel(phase, session.ready);
-  }
+  if (session.orb) session.orb.className = "orb phase-" + phase;
+  if (session.status) session.status.textContent = phaseLabel(phase, session.ready);
 }
 
 function flattenChunks(chunks) {
@@ -262,6 +219,11 @@ function stopSession(session) {
     clearInterval(session.timer);
     session.timer = null;
   }
+  if (session.unlockHandler) {
+    document.removeEventListener("pointerdown", session.unlockHandler, true);
+    document.removeEventListener("keydown", session.unlockHandler, true);
+    session.unlockHandler = null;
+  }
   if (session.processor) {
     session.processor.onaudioprocess = null;
     session.processor.disconnect();
@@ -296,56 +258,79 @@ function stopSession(session) {
   session.capturing = false;
   session.samples = [];
   session.speechCandidate = null;
+  session.pendingAudio = null;
+}
+
+function armAudioUnlock(session) {
+  if (session.unlockHandler) return;
+  session.unlockHandler = () => {
+    if (session.pendingAudio && session.audio) {
+      const { src, replyId } = session.pendingAudio;
+      session.pendingAudio = null;
+      playReply(session, src, replyId, true);
+    }
+  };
+  document.addEventListener("pointerdown", session.unlockHandler, true);
+  document.addEventListener("keydown", session.unlockHandler, true);
 }
 
 async function startSession(session) {
-  if (session.active) return;
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-      channelCount: 1,
-    },
-  });
-  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-  const audioCtx = new AudioContextClass();
-  await audioCtx.resume();
-  const source = audioCtx.createMediaStreamSource(stream);
-  const analyser = audioCtx.createAnalyser();
-  analyser.fftSize = 1024;
-  analyser.smoothingTimeConstant = 0.2;
-  const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-  const sink = audioCtx.createGain();
-  sink.gain.value = 0;
-  source.connect(analyser);
-  analyser.connect(processor);
-  processor.connect(sink);
-  sink.connect(audioCtx.destination);
-  processor.onaudioprocess = (event) => {
-    if (session.capturing) {
-      session.samples.push(new Float32Array(event.inputBuffer.getChannelData(0)));
-    }
-  };
-  Object.assign(session, {
-    stream,
-    audioCtx,
-    source,
-    analyser,
-    processor,
-    sink,
-    buffer: new Float32Array(analyser.fftSize),
-    active: true,
-    capturing: false,
-    samples: [],
-    noiseFloor: 0.006,
-    lastVoice: 0,
-    speechStart: 0,
-    speechCandidate: null,
-    ignoreUntil: performance.now() + 350,
-  });
-  session.timer = setInterval(() => tick(session), 40);
-  setPhase(session, "listening");
+  if (session.active || session.starting || session.startFailed) return;
+  session.starting = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = new AudioContextClass();
+    await audioCtx.resume();
+    const source = audioCtx.createMediaStreamSource(stream);
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.2;
+    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    const sink = audioCtx.createGain();
+    sink.gain.value = 0;
+    source.connect(analyser);
+    analyser.connect(processor);
+    processor.connect(sink);
+    sink.connect(audioCtx.destination);
+    processor.onaudioprocess = (event) => {
+      if (session.capturing) {
+        session.samples.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+      }
+    };
+    Object.assign(session, {
+      stream,
+      audioCtx,
+      source,
+      analyser,
+      processor,
+      sink,
+      buffer: new Float32Array(analyser.fftSize),
+      active: true,
+      capturing: false,
+      samples: [],
+      noiseFloor: 0.006,
+      lastVoice: 0,
+      speechStart: 0,
+      speechCandidate: null,
+      ignoreUntil: performance.now() + 350,
+    });
+    session.timer = setInterval(() => tick(session), 40);
+    armAudioUnlock(session);
+    setPhase(session, "listening");
+  } catch (error) {
+    session.startFailed = true;
+    throw error;
+  } finally {
+    session.starting = false;
+  }
 }
 
 function finishUtterance(session, now) {
@@ -426,24 +411,30 @@ function tick(session) {
   setPhase(session, "listening");
 }
 
-function playReply(session, wavBase64, replyId) {
-  if (!wavBase64 || replyId === session.replyId || !session.active) return;
+function playReply(session, wavBase64, replyId, fromGesture) {
+  if (!wavBase64 || !session.active) return;
+  if (!fromGesture && replyId === session.replyId) return;
   session.replyId = replyId;
   const audio = session.audio;
   if (!audio) return;
-  audio.src = "data:audio/wav;base64," + wavBase64;
-  audio.onended = () => setPhase(session, session.active ? "listening" : "idle");
+  const src = "data:audio/wav;base64," + wavBase64;
+  audio.src = src;
+  audio.onended = () => setPhase(session, "listening");
   audio.onerror = () => setPhase(session, "error");
   audio.play().then(() => {
+    session.pendingAudio = null;
     setPhase(session, "speaking");
     session.ignoreUntil = performance.now() + 400;
   }).catch(() => {
-    setPhase(session, "error");
+    if (!fromGesture) {
+      session.pendingAudio = { src, replyId };
+      setPhase(session, "error");
+    }
   });
 }
 
 export default function (component) {
-  const { data, key, parentElement, setStateValue, setTriggerValue } = component;
+  const { data, key, parentElement, setTriggerValue } = component;
   let session = SESSIONS.get(key);
   if (!session) {
     session = {
@@ -455,42 +446,20 @@ export default function (component) {
       samples: [],
       replyId: "",
       activeUtterance: "",
-      setStateValue,
+      pendingAudio: null,
       setTriggerValue,
     };
     SESSIONS.set(key, session);
   }
-  session.setStateValue = setStateValue;
   session.setTriggerValue = setTriggerValue;
 
   session.orb = parentElement.querySelector("#orb");
-  session.mic = parentElement.querySelector("#mic");
   session.status = parentElement.querySelector("#sr-status");
   session.audio = parentElement.querySelector("#player");
   session.bars = parentElement
     ? Array.from(parentElement.querySelectorAll("#bars span"))
     : [];
   session.ready = data?.ready !== false;
-
-  if (session.mic) {
-    session.mic.disabled = !session.ready;
-    session.mic.onclick = async () => {
-      if (session.active) {
-        stopSession(session);
-        session.setStateValue("active", false);
-        setPhase(session, "idle");
-      } else if (session.ready) {
-        try {
-          await startSession(session);
-          session.setStateValue("active", true);
-        } catch (error) {
-          stopSession(session);
-          session.setStateValue("active", false);
-          setPhase(session, "error");
-        }
-      }
-    };
-  }
 
   if (!session.ready) {
     stopSession(session);
@@ -501,13 +470,14 @@ export default function (component) {
     };
   }
 
-  if (data?.active === false && session.active) {
-    stopSession(session);
-    setPhase(session, "idle");
+  if (!session.active) {
+    startSession(session).catch(() => {
+      stopSession(session);
+      setPhase(session, "error");
+    });
   }
 
   if (
-    session.active &&
     data?.replyId &&
     data.replyId !== session.replyId &&
     (!data.replyFor || data.replyFor === session.activeUtterance)
@@ -517,12 +487,11 @@ export default function (component) {
 
   if (data?.error) {
     setPhase(session, "error");
-    const restore = session.active ? "listening" : "idle";
     setTimeout(() => {
-      if (session.phase === "error") setPhase(session, restore);
+      if (session.phase === "error") setPhase(session, "listening");
     }, 2500);
-  } else if (session.phase === "error") {
-    setPhase(session, session.active ? "listening" : "idle");
+  } else if (session.phase === "error" && !session.pendingAudio) {
+    setPhase(session, "listening");
   }
 
   return () => {
@@ -543,26 +512,22 @@ _VOICE_STAGE = st.components.v2.component(
 def render_voice_stage(
     *,
     ready: bool,
-    active: bool = False,
     reply: str = "",
     reply_id: str = "",
     reply_for: str = "",
     error: bool = False,
-    height: int = 440,
+    height: int = 360,
 ):
-    """Mount the single-button voice stage and return its result."""
+    """Mount the automatic, button-free voice stage and return its result."""
     return _VOICE_STAGE(
         key=KEY,
         data={
             "ready": ready,
-            "active": active,
             "reply": reply,
             "replyId": reply_id,
             "replyFor": reply_for,
             "error": error,
         },
-        default={"active": active},
-        on_active_change=lambda: None,
         on_utterance_change=lambda: None,
         height=height,
     )

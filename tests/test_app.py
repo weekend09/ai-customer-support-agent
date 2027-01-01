@@ -101,6 +101,7 @@ class VoiceOnlyAppTests(unittest.TestCase):
         stage = at.get("bidi_component")
         self.assertEqual(len(stage), 1)
         self.assertEqual(stage[0].key, voice_stage.KEY)
+        self.assertNotIn("<button", voice_stage.HTML.lower())
 
     def test_missing_api_key_renders_only_error_ring(self):
         with mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):

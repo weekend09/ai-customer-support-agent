@@ -1,8 +1,8 @@
-"""Viable India voice-only agent — no written text in the UI.
+"""Viable India voice-only agent — no button, no written text in the UI.
 
-Tap the single microphone button once, then just talk. The microphone stays on,
-detects each utterance, and speaks the reply back automatically. Nothing is
-transcribed or printed on screen.
+The microphone starts listening automatically when the page loads. It detects
+each utterance, and speaks the reply back automatically. Nothing is transcribed
+or printed on screen.
 
 Run with:  streamlit run customer_support_agent.py
 """
@@ -17,7 +17,7 @@ import uuid
 import streamlit as st
 
 from agent import DEFAULT_VOICE, VoiceAgent, is_rate_limit_error, setting
-from voice_stage import KEY as VOICE_KEY, render_voice_stage
+from voice_stage import render_voice_stage
 
 LOGGER = logging.getLogger(__name__)
 VISITOR_ID = "web-visitor"
@@ -37,7 +37,7 @@ api_key = setting("GEMINI_API_KEY")
 
 if not api_key:
     LOGGER.warning("GEMINI_API_KEY is not set; voice agent cannot start.")
-    render_voice_stage(ready=False, active=False)
+    render_voice_stage(ready=False)
     st.stop()
 
 if st.session_state.agent is None or st.session_state.agent_api_key != api_key:
@@ -46,17 +46,15 @@ if st.session_state.agent is None or st.session_state.agent_api_key != api_key:
         st.session_state.agent_api_key = api_key
     except Exception:
         LOGGER.exception("Could not start Viable India voice agent")
-        render_voice_stage(ready=False, active=False, error=True)
+        render_voice_stage(ready=False, error=True)
         st.stop()
 
 agent: VoiceAgent = st.session_state.agent
 reply = st.session_state.last_voice_reply or {}
-active = bool((st.session_state.get(VOICE_KEY) or {}).get("active", False))
 error = bool(st.session_state.pop("voice_error", False))
 
 result = render_voice_stage(
     ready=True,
-    active=active,
     reply=reply.get("audio", ""),
     reply_id=reply.get("id", ""),
     reply_for=reply.get("for", ""),

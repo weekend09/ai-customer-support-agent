@@ -1,24 +1,57 @@
-"""AI Customer Support Agent with Memory — Streamlit app.
+"""Viable India voice agent — Streamlit app.
 
 Run with:  streamlit run customer_support_agent.py
 """
 
+from __future__ import annotations
+
+import urllib.parse
+
 import streamlit as st
 
 from agent import (
+    DEFAULT_VOICE,
     RATE_LIMIT_MESSAGE,
-    CustomerSupportAIAgent,
+    VOICES,
+    VoiceAgent,
     is_rate_limit_error,
+    resolve_query,
     memory_text,
     qdrant_target,
     setting,
 )
+from viable_india_knowledge import (
+    ADDRESS,
+    CONTACT_EMAIL,
+    CONTACT_PHONE,
+    DOMAINS,
+    ENQUIRY_STEPS,
+    FOUNDER,
+    LOGO_PATH,
+    PHILOSOPHY,
+    PROJECTS,
+    SERVICES,
+    SOCIALS,
+    START_SUGGESTIONS,
+    TAGLINE,
+    VISION,
+    WEBSITE_URL,
+)
 
-BUILD = "v2.0 · 30 Dec 2026"
+BUILD = "v3.0 · Viable India voice agent"
 
-st.set_page_config(page_title="AI Customer Support Agent", page_icon="🛒", layout="wide")
-st.title("AI Customer Support Agent with Memory 🛒")
-st.caption("Chat with a customer support assistant who remembers your past interactions.")
+st.set_page_config(
+    page_title="Viable India · Voice agent",
+    page_icon=":material/record_voice_over:",
+    layout="centered",
+)
+
+st.logo(LOGO_PATH, size="medium")
+
+st.title("Viable India voice agent", icon=":material/record_voice_over:")
+st.caption(
+    f"Speak or type — grounded in {WEBSITE_URL}. {TAGLINE}."
+)
 
 
 def report_error(exc: Exception, container=st, prefix: str = "Request failed") -> None:
@@ -29,81 +62,147 @@ def report_error(exc: Exception, container=st, prefix: str = "Request failed") -
         container.error(f"{prefix}: {exc}")
 
 
+def mailto_link(answers: dict) -> str:
+    """Build a prefilled email to Viable India from the enquiry answers."""
+    subject = f"Project enquiry — {answers.get('Domain', 'General')}"
+    body = "\n".join(f"{name}: {answers.get(name, '')}" for name, _ in ENQUIRY_STEPS[:-1])
+    return "mailto:" + urllib.parse.quote(
+        f"{CONTACT_EMAIL}?subject={subject}&body={body}", safe=":@?=&"
+    )
+
+
+# ---------------------------------------------------------------- session state
+
+st.session_state.setdefault("messages", [])
+st.session_state.setdefault("agent", None)
+st.session_state.setdefault("agent_api_key", None)
+st.session_state.setdefault("previous_visitor_id", None)
+st.session_state.setdefault("enquiry", {"step": 0, "answers": {}, "started": False})
+
+
+def new_conversation() -> None:
+    st.session_state.messages = []
+    st.session_state.enquiry = {"step": 0, "answers": {}, "started": False}
+
+
 # ---------------------------------------------------------------- sidebar
 
 with st.sidebar:
-    st.header("Setup")
+    st.caption(TAGLINE)
     gemini_api_key = st.text_input(
         "Gemini API key",
         type="password",
         value=setting("GEMINI_API_KEY"),
-        help="Or set GEMINI_API_KEY in the environment or in the app's Streamlit secrets.",
+        key="api_key",
+        help="Or set GEMINI_API_KEY in the environment or Streamlit secrets.",
     )
-    customer_id = st.text_input("Customer ID", placeholder="e.g. CUST-1001")
-
-    st.divider()
-    generate_clicked = st.button("Generate Synthetic Data", width="stretch")
-    view_profile_clicked = st.button("View Customer Profile", width="stretch")
-    view_memory_clicked = st.button("View Memory Info", width="stretch")
-
-    st.divider()
-    st.subheader("Voice message")
-    audio = st.audio_input(
-        "Record a voice message",
-        key="voice_audio",
-        sample_rate=16000,
-        disabled=not gemini_api_key,
-        help="Recorded audio is transcribed and placed in the chat box for review.",
+    visitor_id = st.text_input(
+        "Visitor ID",
+        placeholder="Default: web-visitor",
+        key="visitor_id",
+        help="Optional. Keeps your conversation history separate from other visitors.",
     )
+    uid = visitor_id.strip() or "web-visitor"
+
+    if uid != st.session_state.previous_visitor_id:
+        new_conversation()
+        st.session_state.previous_visitor_id = uid
+
+    st.subheader("Voice settings")
+    voice_replies = st.toggle("Voice replies", value=True, key="voice_replies")
+    voice = st.selectbox("Voice", VOICES, index=VOICES.index(DEFAULT_VOICE), key="voice")
+    autoplay = st.toggle("Autoplay voice replies", value=False, key="autoplay")
+
+    st.subheader("Project enquiry")
+    enquiry_mode = st.toggle("Guided 7-step enquiry", value=False, key="enquiry_mode")
+
+    st.button(
+        "New conversation",
+        icon=":material/refresh:",
+        width="stretch",
+        on_click=new_conversation,
+    )
+    view_memory_clicked = st.button(
+        "View conversation memory",
+        icon=":material/psychology:",
+        width="stretch",
+    )
+
+    with st.expander("Browse Viable India", icon=":material/menu_book:", on_change="rerun") as browse:
+        if browse.open:
+            tab_about, tab_services, tab_domains, tab_projects, tab_contact = st.tabs(
+                ["About", "Services", "Domains", "Projects", "Contact"]
+            )
+            with tab_about:
+                st.markdown(
+                    "**Research. Innovate. Engineer. Transform.**  \n"
+                    "AI-driven technology and innovation for governments, enterprises, "
+                    "institutions and businesses."
+                )
+                st.markdown(f"**Vision:** {VISION}")
+                st.caption(f"{FOUNDER['name']} — {FOUNDER['title']}")
+                with st.expander("Our philosophy"):
+                    for name, desc in PHILOSOPHY:
+                        st.markdown(f"**{name}:** {desc}")
+            with tab_services:
+                for service in SERVICES:
+                    st.markdown(f"**{service['name']}** — {service['summary']}")
+                    st.caption("Focus: " + ", ".join(service["focus_areas"]))
+            with tab_domains:
+                for name, desc in DOMAINS:
+                    st.markdown(f"**{name}** — {desc}")
+            with tab_projects:
+                for project in PROJECTS:
+                    st.markdown(
+                        f"**{project['name']}** ({project['domain']}, {project['status']})"
+                    )
+                    st.write(project["summary"])
+                    st.caption("Features: " + ", ".join(project["features"]))
+            with tab_contact:
+                st.markdown(f"**General enquiries:** {CONTACT_EMAIL}")
+                st.markdown(f"**Phone:** {CONTACT_PHONE}")
+                st.caption(ADDRESS)
+                st.caption(f"Facebook · Instagram: {SOCIALS['Facebook']} · {SOCIALS['Instagram']}")
+                st.caption("Privacy and Terms are available on viableindia.com.")
+
+    if view_memory_clicked:
+        if st.session_state.agent is None:
+            st.info("Enter your Gemini API key first to view stored memory.")
+        else:
+            memories = st.session_state.agent.get_memories(user_id=uid)
+            st.caption(f"Memory for **{uid}** ({len(memories)} items):")
+            for mem in memories[-10:]:
+                st.write(f"- {memory_text(mem)}")
 
     st.caption(BUILD)
-
-# ---------------------------------------------------------------- session state
-
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-if "previous_customer_id" not in st.session_state:
-    st.session_state.previous_customer_id = None
-if "customer_data" not in st.session_state:
-    st.session_state.customer_data = None
-if "agent" not in st.session_state:
-    st.session_state.agent = None
-if "agent_api_key" not in st.session_state:
-    st.session_state.agent_api_key = None
-
-# A new customer gets a fresh chat and profile view.
-if customer_id != st.session_state.previous_customer_id:
-    st.session_state.messages = []
-    st.session_state.previous_customer_id = customer_id
-    st.session_state.customer_data = None
 
 # ---------------------------------------------------------------- agent
 
 if not gemini_api_key:
-    st.warning("Please enter your Gemini API key to use the customer support agent.")
+    st.warning(
+        "Enter your Gemini API key in the sidebar to start speaking with the agent.",
+        icon=":material/key:",
+    )
     st.stop()
 
 if st.session_state.agent is None or st.session_state.agent_api_key != gemini_api_key:
     try:
-        with st.spinner("Connecting to the memory store..."):
-            st.session_state.agent = CustomerSupportAIAgent(api_key=gemini_api_key)
+        with st.spinner("Connecting to Viable India's voice agent..."):
+            st.session_state.agent = VoiceAgent(api_key=gemini_api_key)
         st.session_state.agent_api_key = gemini_api_key
     except Exception as exc:
         if is_rate_limit_error(exc):
             report_error(exc)
         else:
             target = qdrant_target()
-            if setting("QDRANT_PATH") and not setting("QDRANT_URL"):
-                hint = (
-                    "The local Qdrant folder is already open in another process or app "
-                    "instance. Close the other instance, choose a different QDRANT_PATH, "
-                    "or use Qdrant Cloud (QDRANT_URL + QDRANT_API_KEY) for concurrent access."
-                )
-            else:
-                hint = (
-                    "Start Qdrant first — see README.md for the Docker command — or set "
-                    "QDRANT_PATH to use a local folder."
-                )
+            hint = (
+                "The local Qdrant folder is already open in another process. Close the "
+                "other instance, choose a different QDRANT_PATH, or remove QDRANT_PATH "
+                "to use built-in session memory."
+                if setting("QDRANT_PATH") and not setting("QDRANT_URL")
+                else "Start Qdrant first — see README.md — or remove QDRANT_* settings "
+                "to use built-in session memory."
+            )
             st.error(
                 f"Could not connect to the memory store (Qdrant at {target}). "
                 f"{hint}\n\nError: {exc}"
@@ -112,95 +211,130 @@ if st.session_state.agent is None or st.session_state.agent_api_key != gemini_ap
 
 agent = st.session_state.agent
 
-# ---------------------------------------------------------------- sidebar actions
+# ---------------------------------------------------------------- shared input
 
-if generate_clicked:
-    if customer_id:
-        try:
-            with st.spinner("Generating customer data..."):
-                st.session_state.customer_data = agent.generate_synthetic_data(customer_id)
-            st.sidebar.success("Synthetic data generated successfully!")
-        except Exception as exc:
-            report_error(exc, container=st.sidebar, prefix="Could not generate synthetic data")
-    else:
-        st.sidebar.error("Please enter a customer ID first.")
+submission = st.chat_input(
+    "Ask about Viable India, or tap the mic to speak",
+    accept_audio=True,
+    key="chat",
+    submit_mode="stop",
+)
 
-if view_profile_clicked:
-    if st.session_state.customer_data:
-        with st.sidebar:
-            st.write(f"Customer profile for **{customer_id}**:")
-            st.json(st.session_state.customer_data)
-    else:
-        st.sidebar.info(
-            "No customer data generated yet. Click 'Generate Synthetic Data' first."
-        )
-
-if view_memory_clicked:
-    if customer_id:
-        try:
-            memories = agent.get_memories(user_id=customer_id)
-        except Exception as exc:
-            report_error(exc, container=st.sidebar, prefix="Could not read memory")
-            memories = []
-        if memories:
-            with st.sidebar:
-                st.write(f"Memory for customer **{customer_id}**:")
-                for mem in memories:
-                    st.write(f"- {memory_text(mem)}")
-        else:
-            st.sidebar.info("No memory found for this customer ID.")
-    else:
-        st.sidebar.error("Please enter a customer ID to view memory info.")
-
-# ---------------------------------------------------------------- voice transcription
-
-audio_id = getattr(audio, "file_id", None) or (id(audio) if audio else None)
-if audio and audio_id != st.session_state.get("last_transcribed_audio_id"):
-    st.session_state["last_transcribed_audio_id"] = audio_id
+query = ""
+if submission:
     try:
-        with st.spinner("Transcribing audio..."):
-            transcript = agent.transcribe_audio(audio)
+        with st.spinner("Listening..."):
+            query = resolve_query(submission, agent.transcribe_audio)
     except Exception as exc:
         report_error(exc, prefix="Could not transcribe the voice message")
-    else:
-        if transcript:
-            st.session_state["chat"] = transcript
-            st.session_state["voice_notice"] = (
-                "Voice message transcribed — review the text below and press send."
-            )
-        else:
-            st.session_state["voice_notice"] = (
-                "No speech was detected in the recording. Please try again."
-            )
+        st.stop()
+    if submission.audio and not query:
+        st.caption("No speech was detected in the recording. Please try again.")
+        st.stop()
+
+# ---------------------------------------------------------------- guided enquiry
+
+if enquiry_mode:
+    enquiry = st.session_state.enquiry
+    step = min(enquiry["step"], len(ENQUIRY_STEPS) - 1)
+    st.progress((step + 1) / len(ENQUIRY_STEPS), text=f"Step {step + 1} of {len(ENQUIRY_STEPS)}")
+    st.info("Tell us about your project. You can speak or type each answer.", icon=":material/mic:")
+
+    if query and step < len(ENQUIRY_STEPS) - 1:
+        field_name, _ = ENQUIRY_STEPS[step]
+        enquiry["answers"][field_name] = query
+        enquiry["step"] = step + 1
+        enquiry["started"] = True
         st.rerun()
+
+    if step >= len(ENQUIRY_STEPS) - 1 and enquiry["started"]:
+        st.subheader("Review your enquiry", icon=":material/fact_check:")
+        for i, (name, _) in enumerate(ENQUIRY_STEPS[:-1]):
+            with st.container(border=True):
+                st.markdown(f"**{name}**")
+                st.write(enquiry["answers"].get(name, "—"))
+                st.button(
+                    "Edit",
+                    key=f"edit_step_{i}",
+                    on_click=lambda idx=i: st.session_state.enquiry.update(step=idx),
+                )
+        st.caption(
+            "This does not create a binding agreement. Scope, timeline and pricing "
+            "are agreed separately in writing."
+        )
+        st.link_button(
+            "Send enquiry by email",
+            mailto_link(enquiry["answers"]),
+            icon=":material/send:",
+            width="stretch",
+        )
+        st.caption(f"Or email {CONTACT_EMAIL} / call {CONTACT_PHONE}")
+    else:
+        field_name, question = ENQUIRY_STEPS[step]
+        st.subheader(question)
+        if enquiry["answers"]:
+            st.caption("Press Edit on the review step to change an earlier answer.")
+    st.stop()
 
 # ---------------------------------------------------------------- chat
 
-if "voice_notice" in st.session_state:
-    st.caption(st.session_state.pop("voice_notice"))
+if not st.session_state.messages and not query:
+    suggestion_slot = st.empty()
+    with suggestion_slot.container():
+        picked = st.pills(
+            "Try asking",
+            list(START_SUGGESTIONS),
+            label_visibility="collapsed",
+            key="start_suggestions",
+        )
+    if picked:
+        query = START_SUGGESTIONS[picked]
+        suggestion_slot.empty()
 
-for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
-
-query = st.chat_input("How can I assist you today?", key="chat")
+for msg in st.session_state.messages:
+    with st.chat_message(msg["role"]):
+        st.markdown(msg["content"])
+        if msg.get("audio"):
+            st.audio(
+                msg["audio"],
+                format="audio/wav",
+                alt="Spoken reply from the Viable India voice agent",
+            )
 
 if query:
-    if not customer_id:
-        st.error("Please enter a customer ID to start the chat.")
-    else:
-        st.session_state.messages.append({"role": "user", "content": query})
-        with st.chat_message("user"):
-            st.markdown(query)
+    st.session_state.messages.append({"role": "user", "content": query})
+    with st.chat_message("user"):
+        st.markdown(query)
 
+    with st.chat_message("assistant", avatar=":material/record_voice_over:"):
         try:
             with st.spinner("Thinking..."):
-                answer = agent.handle_query(query, user_id=customer_id)
+                answer = st.write_stream(agent.stream_query(query, user_id=uid))
         except Exception as exc:
-            answer = None
             report_error(exc, prefix="The assistant could not answer")
+            answer = None
 
-        if answer is not None:
-            st.session_state.messages.append({"role": "assistant", "content": answer})
-            with st.chat_message("assistant"):
-                st.markdown(answer)
+        audio_bytes = None
+        if answer and voice_replies:
+            try:
+                with st.spinner("Preparing voice reply..."):
+                    audio_bytes = agent.synthesize_speech(answer, voice=voice)
+                st.audio(
+                    audio_bytes,
+                    format="audio/wav",
+                    autoplay=autoplay,
+                    alt="Spoken reply from the Viable India voice agent",
+                )
+            except Exception as exc:
+                if is_rate_limit_error(exc):
+                    report_error(exc, prefix="Voice reply failed")
+                else:
+                    st.caption(
+                        "Voice playback is unavailable right now — the written reply "
+                        "above is ready."
+                    )
+
+    if answer:
+        st.session_state.messages.append(
+            {"role": "assistant", "content": answer, "audio": audio_bytes}
+        )

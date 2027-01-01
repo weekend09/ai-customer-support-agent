@@ -1,112 +1,99 @@
-# AI Customer Support Agent with Memory
+# Viable India voice agent
 
-A Streamlit chat app for a fictional electronics store, **TechGadgets.com**. The
-assistant answers customer questions with Google Gemini (`gemini-3.5-flash-lite`),
-transcribes voice messages with Gemini, and remembers each customer's past
-interactions and profile in Mem0, stored in Qdrant with Gemini embeddings
-(`models/gemini-embedding-001`, 768 dimensions).
+A voice-enabled AI assistant for **Viable India (OPC) Private Limited — India's AI Driven Think-Tank**,
+grounded strictly in the content of [viableindia.com](https://viableindia.com).
+
+Visitors can tap the mic in the chat bar or type. Gemini transcribes speech, answers
+from the verified website knowledge base, and speaks the reply back as audio.
 
 ## Features
 
-- Chat interface for the support agent, one conversation per customer ID
-- Persistent per-customer memory (Mem0 + Qdrant): every question and answer is saved,
-  and the most relevant memories are added to the prompt
-- Synthetic customer profiles and order histories generated with Gemini, for testing
-  and demos
-- Voice transcription: record a message in the sidebar, transcribe it with Gemini,
-  review/edit it in the chat box, then send
-- Gemini API key is passed per request to `google-genai` and Mem0 — visitor keys are
-  never written to `os.environ`
-- Clear rate-limit (HTTP 429) message when Gemini throttles requests
-- Sidebar to pick a customer, generate demo data, view the profile and view stored memory
+- **Voice in and out:** native microphone recording in `st.chat_input(accept_audio=True)`,
+  Gemini speech-to-text, and Gemini TTS (`gemini-3.8-flash-lite-tts`) played back with
+  `st.audio`. Choose from six prebuilt voices; autoplay is optional.
+- **Grounded in viableindia.com:** `viable_india_knowledge.py` holds the company profile,
+  founder, vision/mission, philosophy, principles, 7-stage delivery cycle, 8 services,
+  12 domains, 2 active projects, contact details, privacy and terms. The system prompt
+  forbids invented pricing, timelines, clients, or claims.
+- **Guided 7-step project enquiry:** Full Name → Organisation → Email ID → Phone Number →
+  Domain → Problem Summary → Review & Submit, matching the site's contact form. Answers
+  can be given by voice, edited step by step, and sent as a prefilled email to
+  `info@viableindia.com` (never submitted silently).
+- **Per-visitor memory:** Mem0 + Qdrant when a Qdrant destination is configured;
+  built-in session history when none is configured (so the app works on Streamlit
+  Community Cloud with only a Gemini API key).
+- **Streamed replies, accessibility & errors:** token streaming via `st.write_stream`,
+  descriptive `alt=` on audio players, descriptive labels, and a clear HTTP 429 message.
+- **Viable India branding:** paper-toned theme with the site's green/orange palette and
+  logo, configured in `.streamlit/config.toml` (no custom CSS).
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `streamlit_app.py` | Entry point for Streamlit Community Cloud; runs `customer_support_agent.py` |
-| `customer_support_agent.py` | The Streamlit app (UI, session state, sidebar, chat, error messages) |
-| `agent.py` | `CustomerSupportAIAgent`: Gemini calls + Mem0 memory, and Qdrant settings |
+| `streamlit_app.py` | Streamlit Community Cloud entry point; runs `customer_support_agent.py` |
+| `customer_support_agent.py` | The Streamlit app (chat/voice UI, guided enquiry, sidebar, knowledge browser) |
+| `agent.py` | `VoiceAgent`: Gemini STT, grounded streaming chat, Gemini TTS, memory |
+| `viable_india_knowledge.py` | Verified website facts used in the system prompt and knowledge browser |
+| `assets/viable-india-logo.png` | Viable India logo used in the header/sidebar |
 | `requirements.txt` | Python dependencies |
-| `.env.example` | Optional settings (Qdrant location, API key) |
-| `.streamlit/config.toml` | App theme and telemetry setting |
-| `.streamlit/secrets.toml.example` | Template for Streamlit Cloud / local secrets |
+| `.env.example` | Optional settings template |
+| `.streamlit/config.toml` | Viable India brand theme and telemetry setting |
 | `Dockerfile`, `docker-compose.yml`, `.dockerignore` | Self-hosted deployment (app + Qdrant) |
-| `run_local.ps1` | Windows one-command local launcher |
-| `tests/test_agent.py` | Offline tests of the agent (fake Gemini client and fake memory) |
-| `tests/test_app.py` | Offline Streamlit UI test of the full flow, using AppTest |
+| `tests/test_agent.py`, `tests/test_app.py` | Offline unit and AppTest UI tests (fakes, no API key needed) |
 
-## Prerequisites
+## Setup locally
 
-- Python 3.10 or newer
-- A Google Gemini API key (https://aistudio.google.com/apikey)
-- Qdrant, one of:
-  - **Docker (default)** — Qdrant on `localhost:6333`, the commands below
-  - **No Docker** — set `QDRANT_PATH` to a folder and Qdrant runs embedded in the app
-  - **Qdrant Cloud / remote server** — set `QDRANT_URL` and `QDRANT_API_KEY`
-
-## Setup
+Prerequisites: Python 3.10+ and a Google Gemini API key from
+[Google AI Studio](https://aistudio.google.com/apikey).
 
 ```bash
 cd ai_customer_support_agent
-python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
+python -m venv .venv
+# Windows: .venv\Scripts\activate   |   macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
+streamlit run streamlit_app.py
 ```
 
-Start Qdrant on localhost:6333 (skip this if you will use `QDRANT_PATH` or `QDRANT_URL`):
+On Windows you can also run `powershell -ExecutionPolicy Bypass -File run_local.ps1`.
 
-```bash
-docker pull qdrant/qdrant
-docker run -p 6333:6333 -p 6334:6334 \
-    -v $(pwd)/qdrant_storage:/qdrant/storage:z \
-    qdrant/qdrant
-```
+Open http://localhost:8501, paste your Gemini API key in the sidebar, then either:
 
-Optional settings — copy `.env.example` to `.env` and edit it (loaded automatically at
-startup), export the variables in your shell, or on Streamlit Community Cloud put them in
-the app's Secrets (see Deploy below). Each setting is read from the environment (including
-`.env`) first, then from `st.secrets`:
+1. Tap the microphone in the chat bar (or type) and ask, for example,
+   *"What services do you offer?"* or *"Tell me about the AI examination portal"*.
+2. Switch on **Guided 7-step enquiry** to collect a project brief by voice and send it
+   by email to the Viable India team.
+
+## Configuration
+
+Settings are read from the environment / local `.env` first, then from `st.secrets`.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | Your Gemini key; can also be typed into the app sidebar | none |
+| `GEMINI_API_KEY` | Gemini key; visitors can also enter it in the sidebar | none |
+| `TTS_MODEL` | Gemini text-to-speech model | `gemini-3.8-flash-lite-tts` |
+| `QDRANT_URL`, `QDRANT_API_KEY` | Qdrant Cloud / remote Qdrant for persistent memory | none |
+| `QDRANT_PATH` | Embedded local Qdrant folder | none |
 | `QDRANT_HOST`, `QDRANT_PORT` | Qdrant server address | `localhost`, `6333` |
-| `QDRANT_PATH` | Use an embedded local Qdrant in this folder instead of a server | none |
-| `QDRANT_URL`, `QDRANT_API_KEY` | Remote Qdrant / Qdrant Cloud | none |
-| `MEM0_TELEMETRY` | Set to `false` to switch off Mem0 usage analytics | library default |
+| `MEM0_TELEMETRY` | Set to `false` to switch off Mem0 analytics | library default |
 
-## Run locally
-
-No Docker needed: the local `.env` sets `QDRANT_PATH=./qdrant_data`, so Qdrant runs
-embedded in the app and memory persists between restarts in that folder.
-
-```bash
-streamlit run streamlit_app.py        # or customer_support_agent.py
-# Windows: powershell -ExecutionPolicy Bypass -File run_local.ps1
-```
-
-Open http://localhost:8501, then:
-
-1. Paste your Gemini API key in the sidebar (or have `GEMINI_API_KEY` set).
-2. Enter a customer ID, e.g. `CUST-1001`.
-3. Click **Generate Synthetic Data** to create a profile and order history for that
-   customer, then **View Customer Profile** or **View Memory Info** to inspect it.
-4. Ask a question in the chat box, e.g. "Where is my order?" or "What did I buy last time?"
-   — or record a **Voice message** in the sidebar; its transcription is placed in the chat
-   box so you can review or edit it before sending.
+If **all** `QDRANT_*` settings are unset, the agent uses per-session conversation history
+instead of Mem0/Qdrant — no vector database required.
 
 ## Deploy
 
-### Option A — Streamlit Community Cloud
+### Streamlit Community Cloud
 
-`streamlit_app.py` is the default entry point Streamlit Cloud looks for.
+This repository (`weekend09/ai-customer-support-agent`) is deployed at
+`https://weekend09-ai-customer-support-agent.streamlit.app` with `streamlit_app.py`
+as the entry point. Pushing to `main` redeploys automatically.
 
-1. Push this folder to a GitHub repository (e.g. `weekend09/ai-customer-support-agent`).
-2. In Qdrant Cloud (https://cloud.qdrant.io), create a free cluster and copy its endpoint
-   URL and API key.
-3. Go to https://share.streamlit.io → **Create app → Deploy a public app from GitHub**,
-   choose your repository, branch `main`, main file path `streamlit_app.py`.
-4. Open **Advanced settings → Secrets** and paste (see `.streamlit/secrets.toml.example`):
+To deploy your own copy:
+
+1. Push this folder to a GitHub repository.
+2. In [share.streamlit.io](https://share.streamlit.io), choose **Create app → Deploy a
+   public app from GitHub**, select the repo, branch `main`, main file `streamlit_app.py`.
+3. In **Advanced settings → Secrets**, optionally add:
 
    ```toml
    GEMINI_API_KEY = "AIza..."
@@ -115,24 +102,20 @@ Open http://localhost:8501, then:
    MEM0_TELEMETRY = "false"
    ```
 
-5. Click **Deploy**.
+   With only `GEMINI_API_KEY` in Secrets, every visitor shares that key and gets
+   session-scoped memory. Without it, each visitor pastes their own key in the sidebar.
+   For persistent memory across sessions, add Qdrant Cloud secrets.
 
-On Streamlit Cloud, the app reads these from `st.secrets` (see `setting()` in `agent.py`).
-With Qdrant Cloud, memory survives restarts. Without a Qdrant Cloud account, set
-`QDRANT_PATH = "/tmp/qdrant_data"` in Secrets for an embedded local Qdrant — memory then
-resets whenever the app restarts.
-
-### Option B — Self-hosted with Docker Compose
-
-Runs the Streamlit app and Qdrant together, with Qdrant storage in a named volume:
+### Self-hosted with Docker Compose
 
 ```bash
-export GEMINI_API_KEY=AIza...          # Windows PowerShell: $env:GEMINI_API_KEY="AIza..."
+# Windows PowerShell: $env:GEMINI_API_KEY="AIza..."
+export GEMINI_API_KEY=AIza...
 docker compose up --build
 ```
 
-Open http://localhost:8501. The app talks to Qdrant at `qdrant:6333` and stores memory in
-the `qdrant_storage` volume. Stop with `docker compose down` (add `-v` to delete memory).
+Open http://localhost:8501. Qdrant memory persists in the `qdrant_storage` volume;
+stop with `docker compose down` (add `-v` to clear memory).
 
 ## Tests
 
@@ -140,39 +123,10 @@ the `qdrant_storage` volume. Stop with `docker compose down` (add `-v` to delete
 python -m unittest discover -s tests -v
 ```
 
-The tests run offline: the Gemini client and the Mem0 memory are replaced with fakes,
-so no API key or Qdrant server is needed.
+All tests run offline with a fake Gemini client, fake TTS interactions, and fake memory.
 
-## How it works
+## Keeping the agent in sync with the website
 
-- `handle_query` searches Mem0 for the customer's most relevant memories, puts them in
-  the prompt, calls `gemini-3.5-flash-lite`, then saves both the question and the answer
-  to memory.
-- `generate_synthetic_data` asks `gemini-3.5-flash-lite` for a JSON customer profile with
-  a recent high-end order, earlier orders, support interactions and shopping preferences,
-  then stores each part in Mem0 for that customer.
-- `transcribe_audio` sends a recorded WAV to `gemini-3.5-flash-lite` as an audio part; the
-  transcript is pre-filled into the chat input for review before sending (each recording
-  is transcribed once, tracked by its uploaded file ID).
-- Mem0 uses provider `gemini` for both its LLM (`gemini-3.5-flash-lite`) and its embedder
-  (`models/gemini-embedding-001`, 768 dimensions); Qdrant uses collection
-  `customer_support_gemini` with `embedding_model_dims = 768`.
-- Memory is scoped by `user_id` (the customer ID), so different customer IDs never see
-  each other's history.
-- HTTP 429 / quota errors from Gemini are caught by `report_error()` and shown with a
-  dedicated rate-limit message.
-
-## Notes
-
-- Qdrant must be reachable before the app starts; if it is not, the app shows an error
-  naming the address it tried.
-- Embedded Qdrant (`QDRANT_PATH`) allows only one client per folder. `get_memory()` in
-  `agent.py` shares a single connection across all Streamlit reruns and sessions in the
-  same process, so the folder is never opened twice there. For multiple app processes or
-  deployments, use a Qdrant server / Qdrant Cloud (`QDRANT_URL` + `QDRANT_API_KEY`).
-  In embedded local mode, Mem0's internal embedding/LLM calls use the Gemini key supplied
-  when the shared Qdrant client was first opened; use Qdrant server/Cloud if different
-  visitors bring different Gemini keys to one hosted deployment.
-- Mem0 2.x is expected (`mem0ai>=2.0`); the code also falls back to the older
-  `user_id=` search/get_all signature of Mem0 1.x.
-- The Gemini model name is set once in `agent.py` (`MODEL`).
+When viableindia.com changes, update the matching constants in
+`viable_india_knowledge.py` and redeploy. The system prompt, knowledge browser, and
+enquiry domain list all come from that single module.

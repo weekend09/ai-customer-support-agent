@@ -1,11 +1,27 @@
 [theme]
-primaryColor = "#1D4ED8"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F1F5F9"
-textColor = "#0F172A"
-font = "sans serif"
-paddingTop = "1rem"
+base = "light"
+primaryColor = "#16531D"
+backgroundColor = "#FBF7EE"
+secondaryBackgroundColor = "#F1ECE0"
+textColor = "#111111"
+linkColor = "#16531D"
+borderColor = "#D6D0C0"
+font = "Plus Jakarta Sans:https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+headingFont = "Bricolage Grotesque:https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&display=swap"
+codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
+baseRadius = "6px"
+paddingTop = "1.5rem"
 paddingBottom = "2rem"
+
+[theme.sidebar]
+backgroundColor = "#F1ECE0"
+secondaryBackgroundColor = "#FBF7EE"
+textColor = "#111111"
+primaryColor = "#16531D"
+linkColor = "#16531D"
+borderColor = "#D6D0C0"
+codeBackgroundColor = "#FBF7EE"
+codeTextColor = "#111111"
 
 [browser]
 gatherUsageStats = false

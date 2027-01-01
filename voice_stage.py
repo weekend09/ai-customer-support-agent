@@ -38,8 +38,8 @@ CSS = """
   display: block;
 }
 .stage {
-  height: 100vh;
-  min-height: 400px;
+  height: 100%;
+  min-height: 340px;
   display: flex;
   align-items: center;
   justify-content: center;
